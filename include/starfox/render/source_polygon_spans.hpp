@@ -16,6 +16,17 @@ struct SourceSpanModes {
 struct SourcePolygonSpan {
     std::int32_t left{},right{},y{},source_y{}; // Inclusive horizontal ink; unwarped Y retained.
 };
+// One source edge transition, including rows whose winding produces no ink.
+// Negative/clamped flags describe the wrapped advance BEFORE the narrow
+// [-2048,0) correction, not the eventual clipped framebuffer coverage.
+struct SourcePolygonRow {
+    std::int32_t left{},right{},y{};
+    std::int32_t left_fixed{},right_fixed{},left_increment{},right_increment{};
+    std::int32_t next_left_fixed{},next_right_fixed{};
+    bool left_starts_segment{},right_starts_segment{};
+    bool left_negative{},left_clamped{},right_negative{},right_clamped{};
+};
+using SourcePolygonRowObserver = void (*)(void*,const SourcePolygonRow&);
 // MDRAWP's authored solid/EX span rules, not triangle edge coverage. The caller
 // supplies the already clipped, rounded source boundary. No framebuffer, pixel
 // array, material substitution, depth flattening or second-eye simulation is
@@ -23,7 +34,8 @@ struct SourcePolygonSpan {
 // wave coverage onto the original camera-space surface.
 template<class Emit>
 void source_polygon_spans(std::span<const SourceSpanPoint> points,unsigned width,
-    const SourceSpanModes& modes,Emit&& emit) {
+    const SourceSpanModes& modes,Emit&& emit,
+    SourcePolygonRowObserver observe_row=nullptr,void* context=nullptr) {
     if(points.size()<3) return;
     auto minimum=std::size_t{};
     auto maximum_y=points.front().y;
@@ -44,12 +56,15 @@ void source_polygon_spans(std::span<const SourceSpanPoint> points,unsigned width
         return extended_x?simulation::arithmetic_shift_right(value+127,8)
             :integer_x(simulation::add16(std::int16_t(value),127));
     };
+    struct EdgeAdvance {std::int32_t value{};bool negative{},clamped{};};
     const auto advance_x=[extended_x](std::int32_t value,std::int32_t increment) {
-        if(extended_x) return value+increment;
+        if(extended_x) return EdgeAdvance{value+increment,false,false};
         auto advanced=simulation::add16(std::int16_t(value),std::int16_t(increment));
+        const bool negative=advanced<0;
         // Only the source's narrow -8..0 wrapped interval is corrected.
-        if(advanced<0 && simulation::add16(advanced,0x0800)>=0) advanced=0;
-        return std::int32_t(advanced);
+        const bool clamped=negative && simulation::add16(advanced,0x0800)>=0;
+        if(clamped) advanced=0;
+        return EdgeAdvance{std::int32_t(advanced),negative,clamped};
     };
     const auto edge_increment=[extended_x](std::int32_t difference,std::int32_t scanlines) {
         if(scanlines<=0) return std::int32_t{};
@@ -126,7 +141,13 @@ void source_polygon_spans(std::span<const SourceSpanPoint> points,unsigned width
             if(right_starts_segment) mode2_edge_continuation=false;
             if(left_starts_segment && !right_starts_segment) mode2_edge_continuation=true;
         }
-        left.x=advance_x(left.x,left.increment);right.x=advance_x(right.x,right.increment);
+        const auto next_left=advance_x(left.x,left.increment);
+        const auto next_right=advance_x(right.x,right.increment);
+        if(observe_row) observe_row(context,SourcePolygonRow{
+            x1,x2,y,left.x,right.x,left.increment,right.increment,
+            next_left.value,next_right.value,left_starts_segment,right_starts_segment,
+            next_left.negative,next_left.clamped,next_right.negative,next_right.clamped});
+        left.x=next_left.value;right.x=next_right.value;
         --left.remaining;--right.remaining;
         if(modes.wobble&1) {
             if(left.remaining && right.remaining) continue;

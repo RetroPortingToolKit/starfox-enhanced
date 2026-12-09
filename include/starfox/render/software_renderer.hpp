@@ -5,6 +5,7 @@
 #include "starfox/render/framebuffer.hpp"
 #include "starfox/render/face_material.hpp"
 #include "starfox/render/texture_overrides.hpp"
+#include "starfox/render/semantic_render.hpp"
 #include "starfox/simulation/math.hpp"
 
 #include <cstdint>
@@ -280,7 +281,8 @@ public:
         bool clear_target = true,
         SurfaceBuffer* surfaces = nullptr,
         shadows::Scene* shadow_scene = nullptr,
-        RenderDiagnostics* axis_diagnostics = nullptr) const;
+        RenderDiagnostics* axis_diagnostics = nullptr,
+        SourceRenderObserver* source_observer = nullptr) const;
 
     // MHUD.MC's first-person direction indicators are a Super FX line pass,
     // separate from both the 3D object list and the SNES OAM reticle.
@@ -296,7 +298,8 @@ public:
 private:
     void draw_impl(const assets::Shape&,const RenderPose&,Framebuffer&,bool,
         SurfaceBuffer*,shadows::Scene*,RenderDiagnostics*,bool shadow_only,
-        PreparedShapePrimitives* primitives=nullptr) const;
+        PreparedShapePrimitives* primitives=nullptr,
+        SourceRenderObserver* source_observer=nullptr) const;
     RenderSettings settings_;
 };
 
