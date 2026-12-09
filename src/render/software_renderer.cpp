@@ -1307,6 +1307,28 @@ void SoftwareRenderer::draw(
     draw_impl(shape,pose,target,clear_target,surfaces,shadow_scene,diagnostics,false,
         nullptr,source_observer);
 }
+bool SoftwareRenderer::draw_projected_primitive(
+    std::span<const SourceRasterVertex> vertices,const FaceMaterial& material,
+    const RenderPose& pose,Framebuffer& target,SourceRenderObserver* observer) const {
+    if(settings_.render_scale!=1U || target.draw_scale()!=1U || vertices.size()<2U)
+        return false;
+    if(vertices.size()==2U) {
+        draw_line(target,vertices[0].point,vertices[1].point,material.colour,
+            settings_.colour_index_base,1U,1U);
+        return true;
+    }
+    const std::vector<RasterVertex> polygon(vertices.begin(),vertices.end());
+    const SurfaceSample surface{};
+    if(material.texture) {
+        fill_source_textured_polygon(target,polygon,*material.texture,
+            pose.texture_scroll_x,pose.texture_scroll_y,settings_.colour_index_base,
+            false,nullptr,surface);
+    } else {
+        fill_source_polygon(target,polygon,material.colour,settings_.colour_index_base,
+            pose,false,nullptr,surface,observer);
+    }
+    return true;
+}
 void SoftwareRenderer::collect_shadow_casters(const assets::Shape& shape,const RenderPose& pose,shadows::Scene& scene) const {
     Framebuffer unused(1,1);
     draw_impl(shape,pose,unused,false,nullptr,&scene,nullptr,true);

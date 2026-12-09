@@ -284,6 +284,14 @@ public:
         RenderDiagnostics* axis_diagnostics = nullptr,
         SourceRenderObserver* source_observer = nullptr) const;
 
+    // Reuse the indexed source raster for an already projected/clipped native
+    // primitive. No shape decoding, transform, visibility or projection is
+    // repeated. The caller supplies original boundary/UV data and material.
+    // This source-raster entry is1x; ordinary draw() keeps its full pipeline.
+    bool draw_projected_primitive(std::span<const SourceRasterVertex> vertices,
+        const FaceMaterial& material,const RenderPose& pose,Framebuffer& target,
+        SourceRenderObserver* source_observer=nullptr) const;
+
     // MHUD.MC's first-person direction indicators are a Super FX line pass,
     // separate from both the 3D object list and the SNES OAM reticle.
     void draw_cockpit_hud(
