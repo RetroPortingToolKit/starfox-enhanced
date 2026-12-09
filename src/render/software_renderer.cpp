@@ -1602,7 +1602,11 @@ void SoftwareRenderer::draw_impl(
     }
 
     std::vector<const assets::Face*> ordered_faces;
-    if (shape.bsp_root_address == 0 || pose.explosion_progress != 0U) {
+    std::span<const assets::Face* const> supplied_faces;
+    if (source_observer && source_observer->face_order &&
+        source_observer->face_order(source_observer->context,shape,supplied_faces)) {
+        ordered_faces.assign(supplied_faces.begin(),supplied_faces.end());
+    } else if (shape.bsp_root_address == 0 || pose.explosion_progress != 0U) {
         ordered_faces.reserve(shape.faces.size());
         for (const auto& face : shape.faces) {
             ordered_faces.push_back(&face);
@@ -1691,9 +1695,11 @@ void SoftwareRenderer::draw_impl(
             source_observer->face_selected(source_observer->context,face,selected);
         if(!selected) continue;
 
-        const auto material = face_material(
+        auto material = face_material(
             shape, face, pose.colour_frame, depth_band, light, pose,
             next_colour_warp_word(), settings_.colour_index_base);
+        if(source_observer && source_observer->material)
+            source_observer->material(source_observer->context,face,material);
         const auto face_offset = explosion_offset(face, pose);
         if (face.sprite) {
             if (material.texture != nullptr && face.vertex_indices.size() == 1U
@@ -1750,6 +1756,10 @@ void SoftwareRenderer::draw_impl(
         if (!valid || camera_polygon.size() < 2) {
             continue;
         }
+        if(source_observer && source_observer->face_camera &&
+            source_observer->face_camera(source_observer->context,face,camera_polygon))
+            any_behind=std::any_of(camera_polygon.begin(),camera_polygon.end(),
+                [](const Vec3& point){return point.z<0.0;});
         if(source_observer && source_observer->camera_primitive)
             source_observer->camera_primitive(source_observer->context,
                 SourcePrimitivePhase::camera_input,face,material,camera_polygon,{});

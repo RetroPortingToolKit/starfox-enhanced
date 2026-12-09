@@ -56,6 +56,15 @@ struct SourceRenderObserver {
     bool (*visibility)(void*, const assets::Visibility&, bool& visible){};
     void (*bsp_node)(void*, const assets::BspNode&, bool plane_visible){};
     void (*face_selected)(void*, const assets::Face&, bool visible){};
+    // A semantic owner can replay its original live-RAM face-list order.
+    // The pointers remain borrowed from the supplied Shape for this draw.
+    bool (*face_order)(void*, const assets::Shape&,
+        std::span<const assets::Face* const>&){};
+    bool (*material)(void*, const assets::Face&, FaceMaterial&){};
+    // Supplies original per-occurrence endpoints after sequential source
+    // copy/alias effects, before the existing near-plane/clip/raster path.
+    bool (*face_camera)(void*, const assets::Face&,
+        std::span<SourceCameraPoint>){};
     void (*camera_primitive)(void*, SourcePrimitivePhase, const assets::Face&,
         const FaceMaterial&, std::span<const SourceCameraPoint>,
         std::span<const SourceScreenPoint>){};
