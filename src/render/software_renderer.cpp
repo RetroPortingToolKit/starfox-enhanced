@@ -1485,6 +1485,10 @@ void SoftwareRenderer::draw_impl(
     const auto& visibility_vertices = raster_vertices;
     const auto& visibility_projected = projected;
     const auto face_visible = [&](const assets::Visibility& visibility) {
+        bool supplied{};
+        if(source_observer && source_observer->visibility &&
+            source_observer->visibility(source_observer->context,visibility,supplied))
+            return supplied;
         return continuous_geometry
             ? continuous_visibility(visibility, visibility_vertices)
             : source_visibility(

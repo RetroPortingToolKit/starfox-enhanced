@@ -51,6 +51,9 @@ struct SourceRenderObserver {
     bool (*project_point)(void*, const SourceCameraPoint&, SourceScreenPoint&){};
     void (*observe_vertex)(void*, std::size_t, const SourceCameraPoint&,
         const SourceScreenPoint&, bool supplied_transform){};
+    // Original integer facing can be supplied independently of presentation
+    // geometry. The same decision drives BSP ordering and face selection.
+    bool (*visibility)(void*, const assets::Visibility&, bool& visible){};
     void (*bsp_node)(void*, const assets::BspNode&, bool plane_visible){};
     void (*face_selected)(void*, const assets::Face&, bool visible){};
     void (*camera_primitive)(void*, SourcePrimitivePhase, const assets::Face&,

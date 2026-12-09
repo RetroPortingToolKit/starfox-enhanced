@@ -67,6 +67,15 @@ public:
     [[nodiscard]] std::uint32_t draw_scale() const noexcept {
         return draw_scale_;
     }
+    // Optional borrowed sink for an authoritative native indexed consumer.
+    // It observes every ordinary source-raster write, even unchanged or zero
+    // ink. It does not replace the existing raster or price another program.
+    using PixelWriteSink = void (*)(void*,std::int32_t,std::int32_t,std::uint8_t);
+    void observe_writes(PixelWriteSink sink,void* context) noexcept {
+        pixel_sink_=sink;pixel_sink_context_=context;
+    }
+    [[nodiscard]] PixelWriteSink pixel_write_sink() const noexcept {return pixel_sink_;}
+    [[nodiscard]] void* pixel_write_context() const noexcept {return pixel_sink_context_;}
     void record_to(RasterCommands* commands) noexcept {commands_=commands;}
     [[nodiscard]] RasterCommands* command_buffer() const noexcept {return commands_;}
     void begin_write_coverage() {coverage_.assign(pixels_.size(),0);track_coverage_=true;}
@@ -222,6 +231,7 @@ public:
             command.even=command.odd=colour;command.tag=write_tag(PixelLayer::two_d);
             commands_->add(command);return;
         }
+        if (pixel_sink_) pixel_sink_(pixel_sink_context_,x,y,colour);
         if (draw_scale_ == 1U) {
             mark_written(static_cast<std::size_t>(y)*stored_width_+x);
             pixels_[static_cast<std::size_t>(y) * stored_width_
@@ -387,6 +397,8 @@ private:
     bool layer_tags_enabled_{false};
     std::int8_t layer_override_{-1};
     RasterCommands* commands_{};
+    PixelWriteSink pixel_sink_{};
+    void* pixel_sink_context_{};
     std::vector<std::uint8_t> coverage_;
     bool track_coverage_{};
 };

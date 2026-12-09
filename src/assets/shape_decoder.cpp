@@ -411,6 +411,8 @@ void ShapeDecoder::decode_faces(Shape& shape) const {
 
     const auto decode_face = [this, &shape](std::uint32_t& face_cursor, std::uint8_t vertex_count) {
         Face face;
+        face.command_address=face_cursor-1U;
+        face.source_opcode=vertex_count;
         face.visibility_index = signed8(rom_.read8(face_cursor++));
         face.colour_id = rom_.read8(face_cursor++);
         face.normal.x = signed8(rom_.read8(face_cursor++));
@@ -439,6 +441,7 @@ void ShapeDecoder::decode_faces(Shape& shape) const {
         for (std::size_t face_count = 0; face_count < 4096; ++face_count) {
             const auto opcode = rom_.read8(list_cursor++);
             if (opcode == kFaceEndQuit || opcode == kFaceEndContinue) {
+                batch.end_address=list_cursor-1U;batch.end_opcode=opcode;
                 for (const auto& face : batch.faces) {
                     shape.faces.push_back(face);
                 }
@@ -490,14 +493,14 @@ void ShapeDecoder::decode_faces(Shape& shape) const {
                 const auto relative = rom_.read_i16(relative_address);
                 const auto face_address = static_cast<std::uint32_t>(
                     static_cast<std::int64_t>(relative_address) + 1 + relative);
-                shape.bsp_leaves.push_back({address, face_address});
+                shape.bsp_leaves.push_back({address, face_address, opcode});
                 decode_face_list(face_address);
                 return;
             }
             if (opcode == kBspEnd || opcode == kEndShape || opcode == kQuit) {
                 // Preserve an explicit empty terminal for consumers which
                 // validate graph edges instead of treating unknown nodes as exits.
-                shape.bsp_leaves.push_back({address, 0U});
+                shape.bsp_leaves.push_back({address, 0U, opcode});
                 return;
             }
             throw std::runtime_error{"invalid BSP control opcode " + std::to_string(opcode)};
@@ -507,6 +510,7 @@ void ShapeDecoder::decode_faces(Shape& shape) const {
 
     for (std::size_t command_count = 0; command_count < 65'536; ++command_count) {
         const auto opcode = rom_.read8(cursor++);
+        shape.face_commands.push_back({cursor-1U,opcode,0U});
         if (in_faces && opcode >= 2U && opcode <= 12U) {
             shape.faces.push_back(decode_face(cursor, opcode));
             continue;
@@ -520,6 +524,7 @@ void ShapeDecoder::decode_faces(Shape& shape) const {
         }
         if (opcode == kVisibilities) {
             const auto count = rom_.read8(cursor++);
+            shape.face_commands.back().source_count=count;
             shape.visibilities.reserve(shape.visibilities.size() + count);
             for (std::uint16_t index = 0; index < count; ++index) {
                 shape.visibilities.push_back({
@@ -544,6 +549,7 @@ void ShapeDecoder::decode_faces(Shape& shape) const {
         }
         if (opcode == kSprite) {
             Face face;
+            face.command_address=cursor-1U;face.source_opcode=opcode;
             face.visibility_index = -1;
             face.sprite = true;
             face.vertex_indices.push_back(rom_.read8(cursor++));
@@ -554,6 +560,7 @@ void ShapeDecoder::decode_faces(Shape& shape) const {
         }
         if (opcode == kSpriteVisibility) {
             Face face;
+            face.command_address=cursor-1U;face.source_opcode=opcode;
             face.visibility_index = signed8(rom_.read8(cursor++));
             face.sprite_visibility_parameter =
                 static_cast<std::uint8_t>(face.visibility_index);
