@@ -25,10 +25,28 @@ namespace {
 
 constexpr double kTau = 6.283185307179586476925286766559;
 
-using Vec3 = SourceCameraPoint;
-using ScreenPoint = SourceScreenPoint;
-using TexturePoint = SourceTexturePoint;
-using RasterVertex = SourceRasterVertex;
+struct Vec3 {
+    double x{};
+    double y{};
+    double z{};
+};
+
+struct ScreenPoint {
+    double x{};
+    double y{};
+    double z{};
+    bool visible{};
+};
+
+struct TexturePoint {
+    double u{};
+    double v{};
+};
+
+struct RasterVertex {
+    ScreenPoint point{};
+    TexturePoint texture{};
+};
 
 std::int16_t rounded_word(double value) {
     return starfox::simulation::wrap16(
@@ -139,13 +157,7 @@ ScreenPoint project_point(
     bool word_exact,
     double vanish_x,
     double vanish_y,
-    bool subpixel = false,
-    SourceRenderObserver* source_observer = nullptr) {
-    if(source_observer && source_observer->project_point) {
-        ScreenPoint result;
-        if(source_observer->project_point(source_observer->context,point,result))
-            return result;
-    }
+    bool subpixel = false) {
     if (word_exact && focal_length == 256.0) {
         const auto original_z = rounded_word(point.z);
         auto z = original_z;
@@ -709,7 +721,7 @@ void fill_source_polygon(
     bool winding_independent,
     SurfaceBuffer* surfaces,
     const SurfaceSample& surface,
-    SourceRenderObserver* source_observer) {
+    SourcePolygonRowObserver observe_row=nullptr,void* context=nullptr) {
     std::vector<SourceSpanPoint> points;
     points.reserve(polygon.size());
     for(const auto& vertex:polygon) points.push_back({
@@ -729,8 +741,7 @@ void fill_source_polygon(
                 std::uint8_t(colour_index_base+colour.even),std::uint8_t(colour_index_base+colour.odd));
             if(surfaces) surfaces->set(x,span.y,surface,index);
         }
-    },source_observer?source_observer->solid_row:nullptr,
-        source_observer?source_observer->context:nullptr);
+    },observe_row,context);
 }
 
 void fill_source_textured_polygon(
@@ -1302,30 +1313,31 @@ void apply_source_depth_tables(
 
 void SoftwareRenderer::draw(
     const assets::Shape& shape,const RenderPose& pose,Framebuffer& target,bool clear_target,
-    SurfaceBuffer* surfaces,shadows::Scene* shadow_scene,RenderDiagnostics* diagnostics,
-    SourceRenderObserver* source_observer) const {
-    draw_impl(shape,pose,target,clear_target,surfaces,shadow_scene,diagnostics,false,
-        nullptr,source_observer);
+    SurfaceBuffer* surfaces,shadows::Scene* shadow_scene,RenderDiagnostics* diagnostics) const {
+    draw_impl(shape,pose,target,clear_target,surfaces,shadow_scene,diagnostics,false);
 }
 bool SoftwareRenderer::draw_projected_primitive(
-    std::span<const SourceRasterVertex> vertices,const FaceMaterial& material,
-    const RenderPose& pose,Framebuffer& target,SourceRenderObserver* observer) const {
+    std::span<const ProjectedRasterVertex> vertices,const FaceMaterial& material,
+    const RenderPose& pose,Framebuffer& target,SourcePolygonRowObserver observe_row,
+    void* context) const {
     if(settings_.render_scale!=1U || target.draw_scale()!=1U || vertices.size()<2U)
         return false;
+    std::vector<RasterVertex> polygon;polygon.reserve(vertices.size());
+    for(const auto& vertex:vertices)
+        polygon.push_back({{double(vertex.x),double(vertex.y),1.0,true},
+            {double(vertex.u),double(vertex.v)}});
     if(vertices.size()==2U) {
-        draw_line(target,vertices[0].point,vertices[1].point,material.colour,
+        draw_line(target,polygon[0].point,polygon[1].point,material.colour,
             settings_.colour_index_base,1U,1U);
-        return true;
-    }
-    const std::vector<RasterVertex> polygon(vertices.begin(),vertices.end());
-    const SurfaceSample surface{};
-    if(material.texture) {
-        fill_source_textured_polygon(target,polygon,*material.texture,
-            pose.texture_scroll_x,pose.texture_scroll_y,settings_.colour_index_base,
-            false,nullptr,surface);
     } else {
-        fill_source_polygon(target,polygon,material.colour,settings_.colour_index_base,
-            pose,false,nullptr,surface,observer);
+        const SurfaceSample surface{};
+        if(material.texture)
+            fill_source_textured_polygon(target,polygon,*material.texture,
+                pose.texture_scroll_x,pose.texture_scroll_y,settings_.colour_index_base,
+                false,nullptr,surface);
+        else
+            fill_source_polygon(target,polygon,material.colour,settings_.colour_index_base,
+                pose,false,nullptr,surface,observe_row,context);
     }
     return true;
 }
@@ -1351,7 +1363,7 @@ void SoftwareRenderer::draw_impl(
     bool clear_target,
     SurfaceBuffer* surfaces, shadows::Scene* shadow_scene,
     RenderDiagnostics* axis_diagnostics,bool shadow_only,
-    PreparedShapePrimitives* primitives,SourceRenderObserver* source_observer) const {
+    PreparedShapePrimitives* primitives) const {
     if (axis_diagnostics) *axis_diagnostics = {};
     if(!primitives && !shadow_only && !target.command_buffer() && settings_.render_scale>1) target.enable_dither_pairs(true);
     // Everything this renderer emits is the Super FX layer, whatever draw
@@ -1366,11 +1378,6 @@ void SoftwareRenderer::draw_impl(
     if (clear_target) {
         target.clear(settings_.background_colour);
         if (surfaces != nullptr) surfaces->clear();
-    }
-    if(source_observer && source_observer->begin_shape) {
-        const auto& blocks=shape.frames.empty()?shape.point_blocks
-            :shape.frames[pose.animation_frame%shape.frames.size()].point_blocks;
-        source_observer->begin_shape(source_observer->context,shape,pose,blocks);
     }
     // Interpolated presentation frames already keep fractional transformed
     // vertices. At a completed 20 Hz source frame the source-exact path
@@ -1443,20 +1450,12 @@ void SoftwareRenderer::draw_impl(
         // Rasterization, visibility, BSP ordering and shadow casters all use
         // the same selected geometry. The old source-exact second copy was
         // unused whenever continuous geometry selected the fractional copy.
-        auto transformed = Vec3{};
-        const bool supplied=source_observer && source_observer->transform_vertex
-            && source_observer->transform_vertex(source_observer->context,index,
-                point,word,shift,transformed);
-        if(!supplied) transformed=rotate(point, point_raster_pose, shift);
-        transformed.source_index=static_cast<std::uint32_t>(index);
+        const auto transformed = rotate(point, point_raster_pose, shift);
         transformed_vertices.push_back(transformed);
         if(!shadow_only) projected.push_back(project_point(
             transformed, settings_.focal_length,
             raster_word_exact, raster_pose.vanish_x, raster_pose.vanish_y,
-            raster_pose.subpixel_projection,source_observer));
-        if(!shadow_only && source_observer && source_observer->observe_vertex)
-            source_observer->observe_vertex(source_observer->context,index,
-                transformed,projected.back(),supplied);
+            raster_pose.subpixel_projection));
     }
     if (shadow_scene != nullptr) {
         // Casters include faces hidden from the camera: they can still block
@@ -1507,10 +1506,6 @@ void SoftwareRenderer::draw_impl(
     const auto& visibility_vertices = raster_vertices;
     const auto& visibility_projected = projected;
     const auto face_visible = [&](const assets::Visibility& visibility) {
-        bool supplied{};
-        if(source_observer && source_observer->visibility &&
-            source_observer->visibility(source_observer->context,visibility,supplied))
-            return supplied;
         return continuous_geometry
             ? continuous_visibility(visibility, visibility_vertices)
             : source_visibility(
@@ -1624,11 +1619,7 @@ void SoftwareRenderer::draw_impl(
     }
 
     std::vector<const assets::Face*> ordered_faces;
-    std::span<const assets::Face* const> supplied_faces;
-    if (source_observer && source_observer->face_order &&
-        source_observer->face_order(source_observer->context,shape,supplied_faces)) {
-        ordered_faces.assign(supplied_faces.begin(),supplied_faces.end());
-    } else if (shape.bsp_root_address == 0 || pose.explosion_progress != 0U) {
+    if (shape.bsp_root_address == 0 || pose.explosion_progress != 0U) {
         ordered_faces.reserve(shape.faces.size());
         for (const auto& face : shape.faces) {
             ordered_faces.push_back(&face);
@@ -1676,16 +1667,13 @@ void SoftwareRenderer::draw_impl(
             bool plane_visible = false;
             if (node->second->visibility_index < shape.visibilities.size()) {
                 const auto& visibility = shape.visibilities[node->second->visibility_index];
-                if ((source_observer && source_observer->visibility) ||
-                    (visibility.a < visibility_projected.size()
+                if (visibility.a < visibility_projected.size()
                     && visibility.b < visibility_projected.size()
-                    && visibility.c < visibility_projected.size())) {
+                    && visibility.c < visibility_projected.size()) {
                     plane_visible = face_visible(visibility);
                 }
             }
 
-            if(source_observer && source_observer->bsp_node)
-                source_observer->bsp_node(source_observer->context,*node->second,plane_visible);
             if (plane_visible) {
                 traverse(node->second->fallthrough_address);
                 append_batch(node->second->face_batch_address);
@@ -1701,27 +1689,23 @@ void SoftwareRenderer::draw_impl(
 
     for (const auto* face_pointer : ordered_faces) {
         const auto& face = *face_pointer;
-        bool selected=true;
         if (pose.explosion_progress == 0U && face.visibility_index >= 0
             && static_cast<std::size_t>(face.visibility_index) < shape.visibilities.size()) {
             const auto& visibility = shape.visibilities[
                 static_cast<std::size_t>(face.visibility_index)];
-            if (!(source_observer && source_observer->visibility) &&
-                (visibility.a >= visibility_projected.size()
+            if (visibility.a >= visibility_projected.size()
                 || visibility.b >= visibility_projected.size()
-                || visibility.c >= visibility_projected.size())) {
-                selected=false;
-            } else selected=face_visible(visibility);
+                || visibility.c >= visibility_projected.size()) {
+                continue;
+            }
+            if (!face_visible(visibility)) {
+                continue;
+            }
         }
-        if(source_observer && source_observer->face_selected)
-            source_observer->face_selected(source_observer->context,face,selected);
-        if(!selected) continue;
 
-        auto material = face_material(
+        const auto material = face_material(
             shape, face, pose.colour_frame, depth_band, light, pose,
             next_colour_warp_word(), settings_.colour_index_base);
-        if(source_observer && source_observer->material)
-            source_observer->material(source_observer->context,face,material);
         const auto face_offset = explosion_offset(face, pose);
         if (face.sprite) {
             if (material.texture != nullptr && face.vertex_indices.size() == 1U
@@ -1752,7 +1736,7 @@ void SoftwareRenderer::draw_impl(
                 draw_textured_sprite(target, project_point(centre,
                     settings_.focal_length, raster_word_exact,
                     raster_pose.vanish_x, raster_pose.vanish_y,
-                    raster_pose.subpixel_projection,source_observer),
+                    raster_pose.subpixel_projection),
                     *material.texture, settings_.colour_index_base);
             }
             continue;
@@ -1770,21 +1754,12 @@ void SoftwareRenderer::draw_impl(
             point.x += face_offset.x;
             point.y += face_offset.y;
             point.z += face_offset.z;
-            if(face_offset.x!=0 || face_offset.y!=0 || face_offset.z!=0)
-                point.source_index=kNoSourceVertex;
             any_behind = any_behind || point.z < 0.0;
             camera_polygon.push_back(point);
         }
         if (!valid || camera_polygon.size() < 2) {
             continue;
         }
-        if(source_observer && source_observer->face_camera &&
-            source_observer->face_camera(source_observer->context,face,camera_polygon))
-            any_behind=std::any_of(camera_polygon.begin(),camera_polygon.end(),
-                [](const Vec3& point){return point.z<0.0;});
-        if(source_observer && source_observer->camera_primitive)
-            source_observer->camera_primitive(source_observer->context,
-                SourcePrimitivePhase::camera_input,face,material,camera_polygon,{});
 
         auto surface = SurfaceSample{};
         if (surfaces != nullptr) {
@@ -1814,9 +1789,6 @@ void SoftwareRenderer::draw_impl(
 
         if (any_behind && material.texture != nullptr) {
             // MOBJ.MC explicitly declines to 3D-clip texture maps.
-            if(source_observer && source_observer->camera_primitive)
-                source_observer->camera_primitive(source_observer->context,
-                    SourcePrimitivePhase::near_rejected,face,material,camera_polygon,{});
             continue;
         }
 
@@ -1824,20 +1796,12 @@ void SoftwareRenderer::draw_impl(
             if (!clip_near_line(
                     camera_polygon[0], camera_polygon[1],
                     raster_word_exact)) {
-                if(source_observer && source_observer->camera_primitive)
-                    source_observer->camera_primitive(source_observer->context,
-                        SourcePrimitivePhase::near_rejected,face,material,camera_polygon,{});
                 continue;
             }
         } else if (any_behind) {
             camera_polygon = clip_near_polygon(
                 camera_polygon, raster_word_exact);
-            if (camera_polygon.size() < 3U) {
-                if(source_observer && source_observer->camera_primitive)
-                    source_observer->camera_primitive(source_observer->context,
-                        SourcePrimitivePhase::near_rejected,face,material,camera_polygon,{});
-                continue;
-            }
+            if (camera_polygon.size() < 3U) continue;
         }
 
         std::vector<ScreenPoint> polygon;
@@ -1846,11 +1810,8 @@ void SoftwareRenderer::draw_impl(
             polygon.push_back(project_point(
                 point, settings_.focal_length,
                 raster_word_exact, raster_pose.vanish_x,
-                raster_pose.vanish_y, raster_pose.subpixel_projection,source_observer));
+                raster_pose.vanish_y, raster_pose.subpixel_projection));
         }
-        if(source_observer && source_observer->camera_primitive)
-            source_observer->camera_primitive(source_observer->context,
-                SourcePrimitivePhase::projected,face,material,camera_polygon,polygon);
 
         if (polygon.size() == 2) {
             if(primitives) {
@@ -1861,20 +1822,11 @@ void SoftwareRenderer::draw_impl(
                 primitives->primitives.push_back(std::move(primitive));
                 continue;
             }
-            const auto observe_line=[&](SourcePrimitivePhase phase) {
-                if(!source_observer || !source_observer->raster_primitive) return;
-                const std::array<RasterVertex,2> line{{{polygon[0],{}},{polygon[1],{}}}};
-                source_observer->raster_primitive(source_observer->context,
-                    phase,face,material,line);
-            };
-            observe_line(SourcePrimitivePhase::screen_input);
             if (!clip_screen_line(
                     polygon[0], polygon[1], target,
                     raster_word_exact)) {
-                observe_line(SourcePrimitivePhase::screen_rejected);
                 continue;
             }
-            observe_line(SourcePrimitivePhase::screen_clipped);
             const StoredRasterScope raster{target, settings_.render_scale};
             scale_to_stored(polygon[0], settings_.render_scale);
             scale_to_stored(polygon[1], settings_.render_scale);
@@ -1926,15 +1878,8 @@ void SoftwareRenderer::draw_impl(
             }
             raster_polygon.push_back({polygon[index], texture});
         }
-        if(source_observer && source_observer->raster_primitive)
-            source_observer->raster_primitive(source_observer->context,
-                SourcePrimitivePhase::screen_input,face,material,raster_polygon);
         raster_polygon = clip_screen_polygon(
             std::move(raster_polygon), target, raster_word_exact);
-        if(source_observer && source_observer->raster_primitive)
-            source_observer->raster_primitive(source_observer->context,
-                raster_polygon.size()<3U?SourcePrimitivePhase::screen_rejected
-                    :SourcePrimitivePhase::screen_clipped,face,material,raster_polygon);
         if (raster_polygon.size() < 3U) continue;
         const StoredRasterScope raster{target, settings_.render_scale};
         for (auto& vertex : raster_polygon) {
@@ -1943,7 +1888,7 @@ void SoftwareRenderer::draw_impl(
         if (material.texture == nullptr) {
             fill_source_polygon(target, raster_polygon, material.colour,
                 settings_.colour_index_base, pose,
-                settings_.render_scale > 1U, surfaces, surface,source_observer);
+                settings_.render_scale > 1U, surfaces, surface);
         } else {
             fill_source_textured_polygon(target, raster_polygon,
                 *material.texture, pose.texture_scroll_x, pose.texture_scroll_y,
