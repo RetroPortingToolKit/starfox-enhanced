@@ -316,12 +316,18 @@ void ShapeDecoder::decode_points(Shape& shape) const {
         auto cursor = shape.header.points_address;
         ShapeFrame frame;
         for (std::size_t command_count = 0; command_count < 16'384; ++command_count) {
+            PointCommand command;
+            command.address=cursor;
             const auto opcode = rom_.read8(cursor++);
+            command.opcode=opcode;
             if (opcode == kEndPoints || opcode == kEndShape) {
+                command.target=cursor;
+                frame.commands.push_back(command);
                 return frame;
             }
             if (opcode == kFrames) {
                 const auto count = rom_.read8(cursor++);
+                command.source_count=count;
                 if (count == 0) {
                     throw std::runtime_error{"animated point table has zero frames"};
                 }
@@ -329,6 +335,10 @@ void ShapeDecoder::decode_points(Shape& shape) const {
                 const auto relative = rom_.read_i16(entry_address);
                 cursor = static_cast<std::uint32_t>(
                     static_cast<std::int64_t>(entry_address) + 1 + relative);
+                command.table_entry=entry_address;
+                command.relative=relative;
+                command.target=cursor;
+                frame.commands.push_back(command);
                 continue;
             }
             if (opcode == kJump) {
@@ -336,6 +346,10 @@ void ShapeDecoder::decode_points(Shape& shape) const {
                 const auto relative = rom_.read_i16(relative_address);
                 cursor = static_cast<std::uint32_t>(
                     static_cast<std::int64_t>(relative_address) + 1 + relative);
+                command.table_entry=relative_address;
+                command.relative=relative;
+                command.target=cursor;
+                frame.commands.push_back(command);
                 continue;
             }
             if (opcode != kPoints8 && opcode != kPoints16 && opcode != kPointsX8
@@ -345,6 +359,9 @@ void ShapeDecoder::decode_points(Shape& shape) const {
 
             const auto count = rom_.read8(cursor++);
             PointBlock block;
+            block.command_address=command.address;
+            block.source_count=count;
+            command.source_count=count;
             const auto word = opcode == kPoints16 || opcode == kPointsX16;
             const auto mirrored = opcode == kPointsX8 || opcode == kPointsX16;
             block.encoding = opcode == kPoints8 ? PointEncoding::signed8
@@ -373,6 +390,8 @@ void ShapeDecoder::decode_points(Shape& shape) const {
                 }
             }
             frame.point_blocks.push_back(std::move(block));
+            command.target=cursor;
+            frame.commands.push_back(command);
         }
         throw std::runtime_error{"point command stream did not terminate"};
     };

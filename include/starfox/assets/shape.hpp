@@ -25,12 +25,23 @@ enum class PointEncoding : std::uint8_t {
 struct PointBlock {
     PointEncoding encoding{};
     std::vector<Vec3i> source_points;
+    std::uint32_t command_address{};
+    std::uint8_t source_count{}; // Raw byte: zero is not a zero-work certificate.
+};
+
+// Selected source command path, retained by the existing decoder rather than
+// reconstructed from expanded vertices. Addresses refer to the loaded image.
+struct PointCommand {
+    std::uint32_t address{}, target{}, table_entry{};
+    std::int16_t relative{};
+    std::uint8_t opcode{}, source_count{};
 };
 
 struct ShapeFrame {
     std::vector<PointBlock> point_blocks;
     std::vector<Vec3i> vertices;
     std::vector<bool> word_coordinates;
+    std::vector<PointCommand> commands;
 };
 
 struct Visibility {
