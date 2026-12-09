@@ -1426,6 +1426,7 @@ void SoftwareRenderer::draw_impl(
             && source_observer->transform_vertex(source_observer->context,index,
                 point,word,shift,transformed);
         if(!supplied) transformed=rotate(point, point_raster_pose, shift);
+        transformed.source_index=static_cast<std::uint32_t>(index);
         transformed_vertices.push_back(transformed);
         if(!shadow_only) projected.push_back(project_point(
             transformed, settings_.focal_length,
@@ -1735,6 +1736,8 @@ void SoftwareRenderer::draw_impl(
             point.x += face_offset.x;
             point.y += face_offset.y;
             point.z += face_offset.z;
+            if(face_offset.x!=0 || face_offset.y!=0 || face_offset.z!=0)
+                point.source_index=kNoSourceVertex;
             any_behind = any_behind || point.z < 0.0;
             camera_polygon.push_back(point);
         }

@@ -10,7 +10,13 @@ struct RenderPose;
 struct FaceMaterial;
 struct SourcePolygonRow;
 
-struct SourceCameraPoint { double x{}, y{}, z{}; };
+inline constexpr std::uint32_t kNoSourceVertex=~std::uint32_t{0};
+struct SourceCameraPoint {
+    double x{}, y{}, z{};
+    // Original endpoints can use their source batch's projection result.
+    // A generated near-plane intersection deliberately has no source index.
+    std::uint32_t source_index{kNoSourceVertex};
+};
 struct SourceScreenPoint { double x{}, y{}, z{}; bool visible{}; };
 struct SourceTexturePoint { double u{}, v{}; };
 struct SourceRasterVertex {
