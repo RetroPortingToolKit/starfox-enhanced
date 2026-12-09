@@ -1650,9 +1650,10 @@ void SoftwareRenderer::draw_impl(
             bool plane_visible = false;
             if (node->second->visibility_index < shape.visibilities.size()) {
                 const auto& visibility = shape.visibilities[node->second->visibility_index];
-                if (visibility.a < visibility_projected.size()
+                if ((source_observer && source_observer->visibility) ||
+                    (visibility.a < visibility_projected.size()
                     && visibility.b < visibility_projected.size()
-                    && visibility.c < visibility_projected.size()) {
+                    && visibility.c < visibility_projected.size())) {
                     plane_visible = face_visible(visibility);
                 }
             }
@@ -1679,9 +1680,10 @@ void SoftwareRenderer::draw_impl(
             && static_cast<std::size_t>(face.visibility_index) < shape.visibilities.size()) {
             const auto& visibility = shape.visibilities[
                 static_cast<std::size_t>(face.visibility_index)];
-            if (visibility.a >= visibility_projected.size()
+            if (!(source_observer && source_observer->visibility) &&
+                (visibility.a >= visibility_projected.size()
                 || visibility.b >= visibility_projected.size()
-                || visibility.c >= visibility_projected.size()) {
+                || visibility.c >= visibility_projected.size())) {
                 selected=false;
             } else selected=face_visible(visibility);
         }
