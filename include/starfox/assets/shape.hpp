@@ -25,12 +25,23 @@ enum class PointEncoding : std::uint8_t {
 struct PointBlock {
     PointEncoding encoding{};
     std::vector<Vec3i> source_points;
+    std::uint32_t command_address{};
+    std::uint8_t source_count{}; // Raw byte: zero is not a zero-work certificate.
+};
+
+// Selected source command path, retained by the existing decoder rather than
+// reconstructed from expanded vertices. Addresses refer to the loaded image.
+struct PointCommand {
+    std::uint32_t address{}, target{}, table_entry{};
+    std::int16_t relative{};
+    std::uint8_t opcode{}, source_count{};
 };
 
 struct ShapeFrame {
     std::vector<PointBlock> point_blocks;
     std::vector<Vec3i> vertices;
     std::vector<bool> word_coordinates;
+    std::vector<PointCommand> commands;
 };
 
 struct Visibility {
@@ -40,6 +51,8 @@ struct Visibility {
 };
 
 struct Face {
+    std::uint32_t command_address{};
+    std::uint8_t source_opcode{};
     std::int16_t visibility_index{};
     std::uint8_t colour_id{};
     Vec3i normal{};
@@ -54,7 +67,8 @@ struct Face {
 };
 
 struct FaceBatch {
-    std::uint32_t address{};
+    std::uint32_t address{}, end_address{};
+    std::uint8_t end_opcode{};
     std::vector<Face> faces;
 };
 
@@ -69,6 +83,11 @@ struct BspNode {
 struct BspLeaf {
     std::uint32_t address{};
     std::uint32_t face_batch_address{};
+    std::uint8_t opcode{};
+};
+struct FaceCommand {
+    std::uint32_t address{};
+    std::uint8_t opcode{}, source_count{};
 };
 
 struct ColourMaterial {
@@ -125,6 +144,7 @@ struct Shape {
     std::vector<ShapeFrame> frames;
     std::vector<Visibility> visibilities;
     std::vector<Face> faces;
+    std::vector<FaceCommand> face_commands;
     std::vector<FaceBatch> face_batches;
     std::vector<BspNode> bsp_nodes;
     std::vector<BspLeaf> bsp_leaves;

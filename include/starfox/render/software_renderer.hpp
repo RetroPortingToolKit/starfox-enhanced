@@ -4,6 +4,7 @@
 #include "starfox/assets/rom.hpp"
 #include "starfox/render/framebuffer.hpp"
 #include "starfox/render/face_material.hpp"
+#include "starfox/render/source_polygon_spans.hpp"
 #include "starfox/render/texture_overrides.hpp"
 #include "starfox/simulation/math.hpp"
 
@@ -263,6 +264,12 @@ struct PreparedShapePrimitives {
     // flags are retained; consumers must implement them, never flatten/drop them.
 };
 
+// Original, already projected/clipped native raster inputs. UV words retain
+// their source representation; no camera transform or projection is implied.
+struct ProjectedRasterVertex {
+    std::int16_t x{},y{};
+    std::uint16_t u{},v{};
+};
 class SoftwareRenderer {
 public:
     explicit SoftwareRenderer(RenderSettings settings = {});
@@ -281,6 +288,13 @@ public:
         SurfaceBuffer* surfaces = nullptr,
         shadows::Scene* shadow_scene = nullptr,
         RenderDiagnostics* axis_diagnostics = nullptr) const;
+
+    // Reuse the existing indexed source raster at its projected-primitive
+    // boundary. The1x caller owns original geometry, clipping and material;
+    // ordinary draw() retains its complete existing rendering pipeline.
+    bool draw_projected_primitive(std::span<const ProjectedRasterVertex> vertices,
+        const FaceMaterial& material,const RenderPose& pose,Framebuffer& target,
+        SourcePolygonRowObserver observe_row=nullptr,void* context=nullptr) const;
 
     // MHUD.MC's first-person direction indicators are a Super FX line pass,
     // separate from both the 3D object list and the SNES OAM reticle.

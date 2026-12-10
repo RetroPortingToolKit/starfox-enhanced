@@ -720,7 +720,8 @@ void fill_source_polygon(
     const RenderPose& pose,
     bool winding_independent,
     SurfaceBuffer* surfaces,
-    const SurfaceSample& surface) {
+    const SurfaceSample& surface,
+    SourcePolygonRowObserver observe_row=nullptr,void* context=nullptr) {
     std::vector<SourceSpanPoint> points;
     points.reserve(polygon.size());
     for(const auto& vertex:polygon) points.push_back({
@@ -740,7 +741,7 @@ void fill_source_polygon(
                 std::uint8_t(colour_index_base+colour.even),std::uint8_t(colour_index_base+colour.odd));
             if(surfaces) surfaces->set(x,span.y,surface,index);
         }
-    });
+    },observe_row,context);
 }
 
 void fill_source_textured_polygon(
@@ -1314,6 +1315,31 @@ void SoftwareRenderer::draw(
     const assets::Shape& shape,const RenderPose& pose,Framebuffer& target,bool clear_target,
     SurfaceBuffer* surfaces,shadows::Scene* shadow_scene,RenderDiagnostics* diagnostics) const {
     draw_impl(shape,pose,target,clear_target,surfaces,shadow_scene,diagnostics,false);
+}
+bool SoftwareRenderer::draw_projected_primitive(
+    std::span<const ProjectedRasterVertex> vertices,const FaceMaterial& material,
+    const RenderPose& pose,Framebuffer& target,SourcePolygonRowObserver observe_row,
+    void* context) const {
+    if(settings_.render_scale!=1U || target.draw_scale()!=1U || vertices.size()<2U)
+        return false;
+    std::vector<RasterVertex> polygon;polygon.reserve(vertices.size());
+    for(const auto& vertex:vertices)
+        polygon.push_back({{double(vertex.x),double(vertex.y),1.0,true},
+            {double(vertex.u),double(vertex.v)}});
+    if(vertices.size()==2U) {
+        draw_line(target,polygon[0].point,polygon[1].point,material.colour,
+            settings_.colour_index_base,1U,1U);
+    } else {
+        const SurfaceSample surface{};
+        if(material.texture)
+            fill_source_textured_polygon(target,polygon,*material.texture,
+                pose.texture_scroll_x,pose.texture_scroll_y,settings_.colour_index_base,
+                false,nullptr,surface);
+        else
+            fill_source_polygon(target,polygon,material.colour,settings_.colour_index_base,
+                pose,false,nullptr,surface,observe_row,context);
+    }
+    return true;
 }
 void SoftwareRenderer::collect_shadow_casters(const assets::Shape& shape,const RenderPose& pose,shadows::Scene& scene) const {
     Framebuffer unused(1,1);
